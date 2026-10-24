@@ -75,9 +75,9 @@ struct PDFVectorImageTests {
     private func render(_ image: PDFVectorImage, offMainThread: Bool) async throws -> Data {
         let layout = layout
         let element = image.makeDrawableElement(at: .zero)
-        let template = ElementTemplate(element: element)
+        nonisolated(unsafe) let template = ElementTemplate(element: element)
         let work: @Sendable () throws -> Data = {
-            var renderer = PDFRenderer(layout: layout)
+            let renderer = PDFRenderer(layout: layout)
             renderer.sections = [PDFSection(template: template)]
             return try renderer.render()
         }

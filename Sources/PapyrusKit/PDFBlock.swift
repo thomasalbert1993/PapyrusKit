@@ -12,7 +12,7 @@ import PDFKit
 ///
 /// Blocks are always drawn one above the other, you can not draw two blocks side by side (in a same section).
 ///
-public struct PDFBlock: Sendable {
+public struct PDFBlock {
     
     /// The block contents.
     public var elements: [PDFDrawableElement]

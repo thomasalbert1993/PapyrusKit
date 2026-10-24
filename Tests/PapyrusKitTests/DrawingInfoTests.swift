@@ -30,7 +30,7 @@ struct DrawingInfoTests {
     @Test("Elements learn their page and whether their block opens or closes it") func elementsLearnTheirPlace() throws {
         let layout = PDFLayout.default
         let recorder = Recorder()
-        var renderer = PDFRenderer(layout: layout)
+        let renderer = PDFRenderer(layout: layout)
         // Two blocks fill a page, the third goes to the next.
         renderer.sections = [PDFSection(template: RecordingTemplate(count: 3, height: layout.contentFrame.height / 2 - 1, recorder: recorder))]
         _ = try renderer.render()
@@ -51,7 +51,7 @@ struct DrawingInfoTests {
     @Test("Header and footer elements learn their page") func headerAndFooterLearnTheirPage() throws {
         let layout = PDFLayout.default
         let headers = Recorder(), footers = Recorder()
-        var renderer = PDFRenderer(layout: layout)
+        let renderer = PDFRenderer(layout: layout)
         renderer.headerStyle = .allPages(height: 20) { _, frame in
             PDFBlock(elements: [PDFDrawableElement(relativeFrame: CGRect(origin: .zero, size: frame.size)) { _, _, info in headers.infos.append(info) }])
         }

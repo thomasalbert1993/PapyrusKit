@@ -8,7 +8,7 @@ import PDFKit
 ///
 /// The `PDFDrawableElement` instances are wrapped into `PDFBlock` instances.
 ///
-public struct PDFDrawableElement: Sendable {
+public struct PDFDrawableElement {
 
     /// Where the element is being drawn: only known at drawing time, once the blocks are
     /// paginated. Lets an element adapt to a page break — a bar running down several
@@ -51,7 +51,7 @@ public struct PDFDrawableElement: Sendable {
     /// - Parameter context: The `CGContext` to draw into.
     /// - Parameter offset: The relative to absolute position offset.
     /// - Parameter info: Where the element is being drawn (page, position on the page).
-    public let renderer: @Sendable (
+    public let renderer: (
         _ context: CGContext,
         _ offset: CGVector,
         _ info: DrawingInfo
@@ -59,7 +59,7 @@ public struct PDFDrawableElement: Sendable {
     
     public init(
         relativeFrame: CGRect,
-        renderer: @escaping @Sendable (_ context: CGContext, _ offset: CGVector) -> Void
+        renderer: @escaping (_ context: CGContext, _ offset: CGVector) -> Void
     ) {
         self.relativeFrame = relativeFrame
         self.renderer = { context, offset, _ in renderer(context, offset) }
@@ -72,7 +72,7 @@ public struct PDFDrawableElement: Sendable {
     ///   position on it along with the context and the offset.
     public init(
         relativeFrame: CGRect,
-        renderer: @escaping @Sendable (_ context: CGContext, _ offset: CGVector, _ info: DrawingInfo) -> Void
+        renderer: @escaping (_ context: CGContext, _ offset: CGVector, _ info: DrawingInfo) -> Void
     ) {
         self.relativeFrame = relativeFrame
         self.renderer = renderer

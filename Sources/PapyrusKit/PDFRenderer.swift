@@ -13,9 +13,11 @@ import PDFKit
 /// The renderer lays out sections sequentially, dispatching their blocks across pages
 /// and columns according to the provided `PDFLayout`.
 ///
-/// A renderer is a `Sendable` value: configure it, then render it from any task.
+/// Rendering keeps no state between two renders. A renderer isn't `Sendable`, since its
+/// templates and closures can hold anything: to render in the background, build it in
+/// the task that renders it.
 ///
-public struct PDFRenderer: Sendable {
+public final class PDFRenderer {
 
     /// The DPI resolution.
     public static let dpi = 72
@@ -70,15 +72,15 @@ public struct PDFRenderer: Sendable {
     ///
     /// - Parameter page: The page the block is drawn on.
     /// - Parameter frame: The header or footer frame, in page coordinates.
-    public typealias PageBlockRenderer = @Sendable (_ page: PageInfo, _ frame: CGRect) -> PDFBlock
+    public typealias PageBlockRenderer = (_ page: PageInfo, _ frame: CGRect) -> PDFBlock
 
-    public enum HeaderStyle: Sendable {
+    public enum HeaderStyle {
         case none
         case firstPage(height: CGFloat, renderer: PageBlockRenderer)
         case allPages(height: CGFloat, renderer: PageBlockRenderer)
     }
 
-    public enum FooterStyle: Sendable {
+    public enum FooterStyle {
         case none
         /// A footer on the last page only. Only that page leaves room for it, the content
         /// it would cover moving to a new page.
@@ -114,7 +116,7 @@ public struct PDFRenderer: Sendable {
     /// The default initializer.
     ///
     /// - Parameter layout: The document layout.
-    public init(layout: PDFLayout) {
+    public required init(layout: PDFLayout) {
         self.layout = layout
     }
 

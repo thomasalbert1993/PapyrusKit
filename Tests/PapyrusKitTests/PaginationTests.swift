@@ -37,10 +37,10 @@ struct PaginationTests {
     private let layout = PDFLayout.default
     private var content: CGRect { layout.contentFrame }
 
-    private func render(_ sections: [PDFSection], configure: (inout PDFRenderer) -> Void = { _ in }) throws -> Data {
-        var renderer = PDFRenderer(layout: layout)
+    private func render(_ sections: [PDFSection], configure: (PDFRenderer) -> Void = { _ in }) throws -> Data {
+        let renderer = PDFRenderer(layout: layout)
         renderer.sections = sections
-        configure(&renderer)
+        configure(renderer)
         return try renderer.render()
     }
 
@@ -166,14 +166,44 @@ struct PaginationTests {
     // MARK: Concurrency
     //-------------------
 
-    @Test("A renderer renders from another task, and stays usable after") func rendersFromAnotherTask() async throws {
-        var renderer = PDFRenderer(layout: layout)
-        renderer.sections = [PDFSection(template: RecordingTemplate(heights: [100], recorder: Recorder()))]
+    /// A model object, not `Sendable`, like a SwiftData or Core Data one.
+    final class Invoice {
+        var lines = ["Design", "Development"]
+    }
 
-        let data = try await Task.detached { [renderer] in try renderer.render() }.value
+    /// A template reading its content from the model object it holds.
+    struct InvoiceTemplate: PDFTemplate {
+        let invoice: Invoice
+
+        func renderBlocks(maxWidth: CGFloat, renderer: PDFRenderer) throws -> [PDFBlock] {
+            invoice.lines.map { line in
+                PDFBlock(elements: [PDFTextBox(attributedString: .init(string: line, font: .systemFont(ofSize: 12)), maxWidth: maxWidth).makeDrawableElement(at: .zero)])
+            }
+        }
+    }
+
+    @Test("A template can hold a non-Sendable model, and closures capture mutable state") func nonSendableContent() throws {
+        var headerCount = 0
+        let data = try render([PDFSection(template: InvoiceTemplate(invoice: Invoice()))]) { renderer in
+            renderer.headerStyle = .allPages(height: 20) { _, _ in
+                headerCount += 1
+                return PDFBlock(elements: [])
+            }
+        }
 
         #expect(PDFKit.PDFDocument(data: data)?.pageCount == 1)
-        #expect(PDFKit.PDFDocument(data: try renderer.render())?.pageCount == 1)
+        #expect(headerCount == 1)
+    }
+
+    @Test("A renderer built in a background task renders there") func rendersInBackgroundTask() async throws {
+        let layout = layout
+        let data = try await Task.detached {
+            let renderer = PDFRenderer(layout: layout)
+            renderer.sections = [PDFSection(template: InvoiceTemplate(invoice: Invoice()))]
+            return try renderer.render()
+        }.value
+
+        #expect(PDFKit.PDFDocument(data: data)?.pageCount == 1)
     }
 
 

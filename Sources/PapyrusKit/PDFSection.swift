@@ -13,7 +13,7 @@ import PDFKit
 ///
 /// Sections are always drawn one above the other, you can not draw two sections side by side (in a same container).
 ///
-public struct PDFSection: Sendable {
+public struct PDFSection {
     
     public enum Position: Sendable {
         case automatic(topMargin: CGFloat)

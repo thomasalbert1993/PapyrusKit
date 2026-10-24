@@ -104,7 +104,7 @@ let layout = PDFLayout(
     )
 )
 
-var renderer = PDFRenderer(layout: layout)
+let renderer = PDFRenderer(layout: layout)
 renderer.authorName = "Jane Doe"
 renderer.website = "https://example.com"
 
@@ -119,15 +119,19 @@ try data.write(to: outputURL)
 
 `PDFLayout.default` is also available as a ready-made A4, portrait, half-inch-margin layout.
 
-`PDFRenderer` is a `Sendable` value, like the sections, blocks, and elements it holds: configure it, then render it from any task.
+Rendering runs synchronously on the calling thread. Templates and closures can hold anything, model objects included, so a renderer isn't `Sendable`. To keep a large document off the main thread, build the renderer in the task that renders it, from `Sendable` data:
 
 ```swift
-let data = try await Task.detached { [renderer] in try renderer.render() }.value
+let data = try await Task.detached {
+    let renderer = PDFRenderer(layout: .default)
+    renderer.sections = [PDFSection(template: InvoiceTemplate(invoice: invoiceData))]
+    return try renderer.render()
+}.value
 ```
 
 ### 3. Add headers and footers
 
-Headers and footers are driven by `@Sendable` closures that return a `PDFBlock` for a given page and frame. Choose where they appear:
+Headers and footers are driven by closures that return a `PDFBlock` for a given page and frame. Choose where they appear:
 
 ```swift
 renderer.headerStyle = .firstPage(height: 60) { _, frame in
@@ -245,7 +249,7 @@ For custom drawing, `PDFDrawableElement` provides ready-made factories:
 .ellipse(frame: box, fillColor: .systemGreen)
 ```
 
-You can also build a fully custom element from a raw Core Graphics closure. The closure is `@Sendable`, and draws between a save and a restore of the graphics state, so its settings don't leak into the next elements:
+You can also build a fully custom element from a raw Core Graphics closure. It draws between a save and a restore of the graphics state, so its settings don't leak into the next elements:
 
 ```swift
 PDFDrawableElement(relativeFrame: frame) { context, offset in
