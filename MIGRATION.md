@@ -1,9 +1,9 @@
-# Migrating from PapyrusKit 0.4 to 1.0
+# Migrating from PapyrusKit 0.4 to 1.0.1
 
-This guide covers the changes between 0.4.0 and 1.0.0. Update your package dependency:
+This guide covers the move from 0.4 to 1.0.1. Update your package dependency:
 
 ```swift
-.package(url: "https://github.com/thomasalbert1993/PapyrusKit.git", from: "1.0.0")
+.package(url: "https://github.com/thomasalbert1993/PapyrusKit.git", from: "1.0.1")
 ```
 
 The changes fall in two groups:
@@ -14,62 +14,13 @@ The changes fall in two groups:
 
 ## Source-breaking changes
 
-### 1. `PDFRenderer` is a struct
-
-`PDFRenderer` used to be a `final class`. It is now a `Sendable` struct, so it has value
-semantics.
-
-Declare it with `var` instead of `let`:
-
-```swift
-// Before
-let renderer = PDFRenderer(layout: layout)
-renderer.sections = [...]
-
-// After
-var renderer = PDFRenderer(layout: layout)
-renderer.sections = [...]
-```
-
-A function configuring a renderer it is passed no longer compiles, since the parameter is
-a constant copy. Make the parameter `inout`, or return the configured renderer:
-
-```swift
-// Before
-func configureHeader(of renderer: PDFRenderer) {
-    renderer.headerStyle = ...
-}
-configureHeader(of: renderer)
-
-// After
-func configureHeader(of renderer: inout PDFRenderer) {
-    renderer.headerStyle = ...
-}
-configureHeader(of: &renderer)
-```
-
-> [!WARNING]
-> A renderer stored somewhere else is a separate copy, and the compiler won't flag it.
-> Configuring a renderer kept in a property, a collection, or another object no longer
-> changes the one you render. The same goes for a template keeping the renderer it was
-> given: it holds a copy, taken at the start of rendering.
-
-The initializer is no longer `required`. That only matters if you referred to it through
-a metatype, as in `type(of: renderer).init(layout:)`.
-
-A renderer can now be rendered from another task:
-
-```swift
-let data = try await Task.detached { [renderer] in try renderer.render() }.value
-```
-
-### 2. Header and footer closures take a `PageInfo`
+### 1. Header and footer closures take a `PageInfo`
 
 Every header and footer variant now takes the same closure, of type
 `PDFRenderer.PageBlockRenderer`:
 
 ```swift
-@Sendable (_ page: PDFRenderer.PageInfo, _ frame: CGRect) -> PDFBlock
+(_ page: PDFRenderer.PageInfo, _ frame: CGRect) -> PDFBlock
 ```
 
 `PageInfo` has three properties: `page`, the index from 0, `pageCount`, and
@@ -106,7 +57,7 @@ renderer.footerStyle = .allPages(height: 30) { page, frame in
 For the single-page variants, ignore the page with `_` if you don't need it:
 `.firstPage(height: 60) { _, frame in ... }`.
 
-### 3. `runningHeader(onPage:)` is gone
+### 2. `runningHeader(onPage:)` is gone
 
 Read the running header from the `PageInfo` the closure receives. The
 `[unowned renderer]` capture is no longer needed.
@@ -128,7 +79,7 @@ renderer.headerStyle = .allPages(height: 30) { page, frame in
 `PDFSection.runningHeader` itself is unchanged, and so is the rule picking a page's
 running header.
 
-### 4. `PDFTextBox` lost its `renderer:` and `strikethrough:` parameters
+### 3. `PDFTextBox` lost its `renderer:` and `strikethrough:` parameters
 
 Remove the `renderer:` argument. It was never used.
 
@@ -152,61 +103,6 @@ PDFTextBox(attributedString: .init(string: "Old price", font: font, strikethroug
 
 For an `AttributedString` built another way, set the strikethrough on the string
 yourself, for instance through `NSAttributedString.Key.strikethroughStyle`.
-
-### 5. Templates, elements, and their closures are `Sendable`
-
-These types are now `Sendable`:
-
-- `PDFDrawableElement`
-- `PDFBlock`
-- `PDFSection`
-- `PDFTextBox`
-- `PDFRenderer` and its header and footer styles
-
-`PDFTemplate` now refines `Sendable`. Element, header, and footer closures are `@Sendable`.
-
-**Templates.** A struct whose stored properties are all `Sendable` needs no change. For
-other templates:
-
-- **Template classes.** Make them `final` with immutable `let` properties of `Sendable`
-  types. As a last resort, mark them `@unchecked Sendable` if you guarantee their safety
-  yourself.
-- **Properties of non-`Sendable` types.** Prefer a `Sendable` equivalent, such as
-  `AttributedString` instead of `NSAttributedString`, or a value copied out of a model
-  object.
-
-**Closures.** A `@Sendable` closure can't capture a mutable local variable, nor a
-non-`Sendable` value. This mostly hits two cases.
-
-The first is a header or footer closure capturing `self` from a view model or a view
-controller. Copy what it needs into local constants first:
-
-```swift
-// Before
-renderer.headerStyle = .allPages(height: 30) { page, nbPages, frame in
-    self.makeHeader(title: self.document.title, in: frame)
-}
-
-// After
-let title = document.title
-renderer.headerStyle = .allPages(height: 30) { page, frame in
-    HeaderTemplate.makeHeader(title: title, in: frame)
-}
-```
-
-The second is a custom element mutating a captured variable, often in tests. Collect into
-a `Sendable` reference type instead:
-
-```swift
-// Before
-var drawn = false
-let element = PDFDrawableElement(relativeFrame: frame) { _, _ in drawn = true }
-
-// After
-final class Flag: @unchecked Sendable { var isSet = false }
-let drawn = Flag()
-let element = PDFDrawableElement(relativeFrame: frame) { _, _ in drawn.isSet = true }
-```
 
 ## Behavior changes
 
@@ -255,23 +151,18 @@ built nor tested, and are no longer advertised. Nothing changes for iOS projects
 
 ## Checklist
 
-1. Point the package dependency at `from: "1.0.0"`.
-2. Change `let renderer = PDFRenderer(...)` to `var`, and make the functions configuring
-   a renderer take it `inout`.
-3. Update every `headerStyle` and `footerStyle` closure to `{ page, frame in ... }`.
-4. Replace `renderer.runningHeader(onPage: page)` with `page.runningHeader`.
-5. Remove the `renderer:` arguments of `PDFTextBox`, and move `strikethrough:` to the
+1. Point the package dependency at `from: "1.0.1"`.
+2. Update every `headerStyle` and `footerStyle` closure to `{ page, frame in ... }`.
+3. Replace `renderer.runningHeader(onPage: page)` with `page.runningHeader`.
+4. Remove the `renderer:` arguments of `PDFTextBox`, and move `strikethrough:` to the
    `AttributedString` initializer.
-6. Fix the `Sendable` errors in templates and closures.
-7. Render your documents and compare them with the previous version, using the list of
+5. Render your documents and compare them with the previous version, using the list of
    behavior changes above.
 
 These searches find most of the places to update:
 
 ```sh
-grep -rn "PDFRenderer(layout" --include=*.swift .
 grep -rn "headerStyle\|footerStyle" --include=*.swift .
 grep -rn "runningHeader(onPage" --include=*.swift .
 grep -rn "renderer: renderer\|renderer: self\|strikethrough:" --include=*.swift .
-grep -rn ": PDFTemplate" --include=*.swift .
 ```
