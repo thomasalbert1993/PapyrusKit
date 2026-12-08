@@ -143,7 +143,7 @@ extension PDFPath {
 
     /// Why SVG path data can't be read.
     public enum SVGPathDataError: Error, Equatable {
-        /// A command the parser doesn't support, like the arcs (`A`, `a`).
+        /// A command the parser doesn't support.
         case unsupportedCommand(Character)
         /// A character that is neither a command nor a number.
         case unexpectedCharacter(Character)
@@ -155,9 +155,9 @@ extension PDFPath {
 
     /// Creates a path from the data of an SVG `<path>` element (its `d` attribute).
     ///
-    /// The supported commands are the moves (`M`), the lines (`L`, `H`, `V`), the cubic
-    /// (`C`, `S`) and quadratic (`Q`, `T`) curves and the closing (`Z`), absolute and
-    /// relative. The arcs (`A`) aren't.
+    /// Every command is supported, absolute and relative: the moves (`M`), the lines (`L`,
+    /// `H`, `V`), the cubic (`C`, `S`) and quadratic (`Q`, `T`) curves, the elliptical arcs
+    /// (`A`, drawn as cubic curves) and the closing (`Z`).
     ///
     /// The coordinates stay in the SVG's own space (its `viewBox`): scale the path when
     /// drawing it.
@@ -254,12 +254,95 @@ extension PDFPath {
                     // Nothing follows a close: a number after it is an error, not a repeat.
                     command = nil
 
+                case "A":
+                    let radii = CGSize(width: try scanner.number(for: letter), height: try scanner.number(for: letter))
+                    let rotation = try scanner.number(for: letter)
+                    let largeArc = try scanner.flag(for: letter)
+                    let sweep = try scanner.flag(for: letter)
+                    let end = try point()
+                    for curve in Self.arcCurves(from: current, to: end, radii: radii, rotation: rotation, largeArc: largeArc, sweep: sweep) {
+                        elements.append(curve)
+                    }
+                    current = end
+
                 default:
                     throw SVGPathDataError.unsupportedCommand(letter)
             }
 
             lastCubicControl = cubicControl
             lastQuadControl = quadControl
+        }
+    }
+}
+
+extension PDFPath {
+
+    /// An elliptical arc as cubic curves, at most a quarter turn each (the SVG
+    /// specification's endpoint to center conversion).
+    ///
+    /// - Parameter start: The current point.
+    /// - Parameter end: The arc's end.
+    /// - Parameter radii: The ellipse's radii.
+    /// - Parameter rotation: The ellipse's rotation, in degrees.
+    /// - Parameter largeArc: Whether the arc is the larger of the two.
+    /// - Parameter sweep: Whether the arc turns clockwise (y going down).
+    ///
+    /// - Returns: The curves, a line when a radius is zero, nothing when the ends meet.
+    static func arcCurves(from start: CGPoint, to end: CGPoint, radii: CGSize, rotation: Double, largeArc: Bool, sweep: Bool) -> [Element] {
+        guard start != end else { return [] }
+        var rx = abs(Double(radii.width)), ry = abs(Double(radii.height))
+        guard rx > 0, ry > 0 else { return [.line(to: end)] }
+
+        let phi = rotation * .pi / 180
+        let cosPhi = cos(phi), sinPhi = sin(phi)
+        let (x0, y0, x1, y1) = (Double(start.x), Double(start.y), Double(end.x), Double(end.y))
+
+        // The start in the ellipse's own axes, from the chord's middle.
+        let dx = (x0 - x1) / 2, dy = (y0 - y1) / 2
+        let xp = cosPhi * dx + sinPhi * dy
+        let yp = -sinPhi * dx + cosPhi * dy
+
+        // Radii too small to join the ends grow to the smallest that does.
+        let lambda = (xp * xp) / (rx * rx) + (yp * yp) / (ry * ry)
+        if lambda > 1 {
+            rx *= lambda.squareRoot()
+            ry *= lambda.squareRoot()
+        }
+
+        // The center.
+        let numerator = rx * rx * ry * ry - rx * rx * yp * yp - ry * ry * xp * xp
+        let denominator = rx * rx * yp * yp + ry * ry * xp * xp
+        let coefficient = (largeArc == sweep ? -1.0 : 1.0) * max(0, numerator / denominator).squareRoot()
+        let cxp = coefficient * rx * yp / ry
+        let cyp = -coefficient * ry * xp / rx
+        let cx = cosPhi * cxp - sinPhi * cyp + (x0 + x1) / 2
+        let cy = sinPhi * cxp + cosPhi * cyp + (y0 + y1) / 2
+
+        // The start angle and the angle swept.
+        func angle(_ ux: Double, _ uy: Double, _ vx: Double, _ vy: Double) -> Double {
+            atan2(ux * vy - uy * vx, ux * vx + uy * vy)
+        }
+        let startAngle = angle(1, 0, (xp - cxp) / rx, (yp - cyp) / ry)
+        var sweptAngle = angle((xp - cxp) / rx, (yp - cyp) / ry, (-xp - cxp) / rx, (-yp - cyp) / ry)
+        if !sweep, sweptAngle > 0 { sweptAngle -= 2 * .pi }
+        if sweep, sweptAngle < 0 { sweptAngle += 2 * .pi }
+
+        // A point of the unit circle, on the ellipse.
+        func onEllipse(_ x: Double, _ y: Double) -> CGPoint {
+            CGPoint(x: cx + rx * cosPhi * x - ry * sinPhi * y, y: cy + rx * sinPhi * x + ry * cosPhi * y)
+        }
+
+        let segments = max(1, Int((abs(sweptAngle) / (.pi / 2)).rounded(.up)))
+        let delta = sweptAngle / Double(segments)
+        let handle = 4.0 / 3.0 * tan(delta / 4)
+        return (0..<segments).map { segment in
+            let a1 = startAngle + Double(segment) * delta
+            let a2 = a1 + delta
+            let control1 = onEllipse(cos(a1) - handle * sin(a1), sin(a1) + handle * cos(a1))
+            let control2 = onEllipse(cos(a2) + handle * sin(a2), sin(a2) - handle * cos(a2))
+            // The last curve ends on the arc's end exactly.
+            let to = segment == segments - 1 ? end : onEllipse(cos(a2), sin(a2))
+            return .curve(to: to, control1: control1, control2: control2)
         }
     }
 }
@@ -307,12 +390,22 @@ private struct SVGPathDataScanner {
         let character = characters[index]
         if character.isLetter, character != "e", character != "E" {
             index += 1
-            guard "MmLlHhVvCcSsQqTtZz".contains(character) else {
+            guard "MmLlHhVvCcSsQqTtAaZz".contains(character) else {
                 throw PDFPath.SVGPathDataError.unsupportedCommand(character)
             }
             return .command(character)
         }
         return .number(try readNumber())
+    }
+
+    /// The next flag of an arc, `0` or `1`: it needs no separator before the next number.
+    mutating func flag(for command: Character) throws -> Bool {
+        skipSeparators()
+        guard index < characters.count, characters[index] == "0" || characters[index] == "1" else {
+            throw PDFPath.SVGPathDataError.missingNumbers(command: command)
+        }
+        defer { index += 1 }
+        return characters[index] == "1"
     }
 
     /// The next number of a command.

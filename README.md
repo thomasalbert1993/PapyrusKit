@@ -16,7 +16,7 @@ The layout is portable: it needs Foundation only, and produces pages of drawing 
 - **Headers & footers** — first-page, last-page, or every-page variants with page numbering and running headers.
 - **Watermarks** — diagonal, styleable watermark stamped on every page.
 - **Convenient units** — build layouts in inches or centimeters, with A4 and US Letter formats out of the box.
-- **Vector drawing** — paths (from SVG path data too), lines, rects, and ellipses; SF Symbols and SVG assets on iOS, never as bitmaps.
+- **Vector drawing** — paths, lines, rects, and ellipses; SVG documents on every platform; SF Symbols and SVG assets on iOS, never as bitmaps.
 - **Portable layout** — `PapyrusKitCore` runs on iOS, macOS, Linux, and Android; plug in your own rendering engine.
 
 ## Requirements
@@ -31,7 +31,7 @@ Add PapyrusKit to your `Package.swift`:
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/thomasalbert1993/PapyrusKit.git", from: "2.0.0")
+    .package(url: "https://github.com/thomasalbert1993/PapyrusKit.git", from: "2.1.0")
 ]
 ```
 
@@ -287,7 +287,20 @@ PDFDrawableElement(relativeFrame: frame, commands: [
 ])
 ```
 
-The moves, lines, cubic and quadratic curves and closes are supported, absolute and relative; the arcs (`A`) aren't.
+Every path command is supported, absolute and relative, the elliptical arcs (`A`) included: they become cubic curves.
+
+### SVG documents
+
+`PDFSVGDocument` reads a whole SVG document — a logo, an icon — and draws it scaled to fit a frame, on every platform:
+
+```swift
+let logo = try PDFSVGDocument(svg: svgString)
+let frame = CGRect(x: 0, y: 0, width: 80, height: 80 / logo.aspectRatio)
+
+PDFDrawableElement(relativeFrame: frame, commands: logo.commands(in: frame))
+```
+
+It reads the filled shapes of simple documents, like the ones design tools export: `<path>`, `<rect>`, `<circle>`, `<ellipse>` and `<polygon>`, in groups or not; their fill from the `fill` or `style` attributes or a class of a `<style>` sheet (`#rgb`, `#rrggbb`, `rgb(…)`, `fill-opacity`); their `translate`, `scale` and `rotate` transforms. Strokes, gradients, clipping, masks and texts aren't drawn. It needs no XML parser.
 
 An element can also learn where it lands once paginated — its page, and whether its block opens or closes that page — to adapt to page breaks, like a bar running down several blocks that should stop short at the bottom of a page:
 

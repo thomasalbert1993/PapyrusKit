@@ -69,8 +69,8 @@ struct PDFPathTests {
         #expect(path.elements[1] == .curve(to: CGPoint(x: 20, y: 5), control1: CGPoint(x: 5, y: 5), control2: CGPoint(x: 10, y: 10)))
     }
 
-    @Test("Arcs aren't supported, and malformed data throws") func errors() {
-        #expect(throws: PDFPath.SVGPathDataError.unsupportedCommand("A")) { try PDFPath(svgPathData: "M0,0 A5,5 0 0 1 10,10") }
+    @Test("An unknown command and malformed data throw") func errors() {
+        #expect(throws: PDFPath.SVGPathDataError.unsupportedCommand("B")) { try PDFPath(svgPathData: "M0,0 B5,5") }
         #expect(throws: PDFPath.SVGPathDataError.missingNumbers(command: "L")) { try PDFPath(svgPathData: "M0,0 L5") }
         #expect(throws: PDFPath.SVGPathDataError.missingCommand) { try PDFPath(svgPathData: "5,5") }
         #expect(throws: PDFPath.SVGPathDataError.unexpectedCharacter("#")) { try PDFPath(svgPathData: "M0,0 L#") }
