@@ -1,168 +1,226 @@
-# Migrating from PapyrusKit 0.4 to 1.0.1
+# Migrating from PapyrusKit 1.x to 2.0
 
-This guide covers the move from 0.4 to 1.0.1. Update your package dependency:
+2.0 splits PapyrusKit in two:
+
+- **`PapyrusKitCore`**: the layout (pagination, columns, headers and footers, text boxes)
+  and its value types. It needs Foundation only and builds on iOS, macOS, Linux and
+  Android.
+- **`PapyrusKit`**: the Core Graphics engine (`CoreGraphicsPDFEngine`), on iOS. It
+  re-exports `PapyrusKitCore`.
+
+The layout no longer draws. It produces pages of drawing commands
+(`PDFLaidOutDocument`), which an engine plays. The engine also measures the texts, the
+only thing the layout asks of the platform. Another platform reuses the whole layout by
+writing its own engine (`PDFRenderingEngine`).
+
+An iOS project keeps importing `PapyrusKit`. Update the dependency:
 
 ```swift
-.package(url: "https://github.com/thomasalbert1993/PapyrusKit.git", from: "1.0.1")
+.package(url: "https://github.com/thomasalbert1993/PapyrusKit.git", from: "2.0.0")
 ```
 
-The changes fall in two groups:
-
-- **Source-breaking changes.** The compiler flags them. Fix them with the steps below.
-- **Behavior changes.** They compile as before but the PDF can look different. Check
-  your documents visually afterwards.
+Migrating from 0.4? Follow [MIGRATION-1.0.md](MIGRATION-1.0.md) first.
 
 ## Source-breaking changes
 
-### 1. Header and footer closures take a `PageInfo`
+The layout's API no longer uses UIKit types. The iOS ones convert with an initializer:
 
-Every header and footer variant now takes the same closure, of type
-`PDFRenderer.PageBlockRenderer`:
-
-```swift
-(_ page: PDFRenderer.PageInfo, _ frame: CGRect) -> PDFBlock
-```
-
-`PageInfo` has three properties: `page`, the index from 0, `pageCount`, and
-`runningHeader`.
-
-| Variant | Before | After |
+| 1.x | 2.0 | From UIKit |
 | --- | --- | --- |
-| `HeaderStyle.firstPage` | `{ frame in ... }` | `{ page, frame in ... }` |
-| `HeaderStyle.allPages` | `{ page, nbPages, frame in ... }` | `{ page, frame in ... }` |
-| `FooterStyle.lastPage` | `{ frame in ... }` | `{ page, frame in ... }` |
-| `FooterStyle.allPages` | `{ page, nbPages, frame in ... }` | `{ page, frame in ... }` |
+| `UIColor` | `PDFColor` | `PDFColor(uiColor)` |
+| `UIFont` (watermark) | `PDFFont` | `PDFFont(uiFont)` |
+| `UIEdgeInsets` | `PDFEdgeInsets` | `PDFEdgeInsets(insets)` |
+| `NSTextAlignment` | `PDFTextAlignment` | `PDFTextAlignment(alignment)` |
+| `CGLineCap` | `PDFLineCap` | — |
+| `AttributedString` in `PDFTextBox` | `PDFText` | `PDFText(attributedString)` |
+
+Literals keep compiling: `.black`, `.white`, `.red`, `.gray`, `.clear`, `.zero`,
+`.init(top:left:bottom:right:)`, `.left`, `.center`, `.right`, `.butt`.
+
+### 1. Colors are `PDFColor`
+
+`PDFDrawableElement.line(color:)`, `.rect(fillColor:borderColor:)`,
+`.ellipse(fillColor:borderColor:)`, the colors of `PDFTextBox` and
+`PDFRenderer.watermarkColor` take a `PDFColor`.
 
 ```swift
 // Before
-renderer.footerStyle = .allPages(height: 30) { page, nbPages, frame in
-    let text = PDFTextBox(
-        attributedString: .init(string: "Page \(page + 1) / \(nbPages)", font: .systemFont(ofSize: 10)),
-        alignment: .right,
-        renderer: renderer
-    )
-    return PDFBlock(elements: [text.makeDrawableElement(at: .zero)])
-}
+.rect(frame: frame, fillColor: UIColor(white: 0.96, alpha: 1))
+renderer.watermarkColor = UIColor.red.withAlphaComponent(0.2)
 
 // After
-renderer.footerStyle = .allPages(height: 30) { page, frame in
-    let text = PDFTextBox(
-        attributedString: .init(string: "Page \(page.page + 1) / \(page.pageCount)", font: .systemFont(ofSize: 10)),
-        alignment: .right
-    )
-    return PDFBlock(elements: [text.makeDrawableElement(at: .zero)])
-}
+.rect(frame: frame, fillColor: PDFColor(white: 0.96))
+renderer.watermarkColor = PDFColor.red.withAlpha(0.2)
+// or, from a UIKit color
+.rect(frame: frame, fillColor: PDFColor(brandColor))
 ```
 
-For the single-page variants, ignore the page with `_` if you don't need it:
-`.firstPage(height: 60) { _, frame in ... }`.
+`PDFColor(_:)` resolves dynamic colors in the light appearance.
 
-### 2. `runningHeader(onPage:)` is gone
+### 2. Insets and alignments
 
-Read the running header from the `PageInfo` the closure receives. The
-`[unowned renderer]` capture is no longer needed.
+`PDFLayout.margins` and `PDFBlock.margins` are `PDFEdgeInsets`. The `alignment:` of
+`PDFTextBox` is a `PDFTextAlignment`, without `.natural`: it becomes `.left`.
+
+```swift
+// A UIEdgeInsets or NSTextAlignment kept in your own types
+PDFBlock(elements: elements, margins: PDFEdgeInsets(cell.padding))
+PDFTextBox(attributedString: string, alignment: PDFTextAlignment(cell.alignment))
+```
+
+### 3. Custom elements return drawing commands
+
+A `PDFDrawableElement` no longer gets a `CGContext`. It returns
+`PDFDrawingCommand`s, in its block's coordinates, like `relativeFrame`; the layout moves
+them to where the block lands. There is no more `offset` to add.
+
+| Core Graphics | Command |
+| --- | --- |
+| `saveGState` / `restoreGState` | `.saveState` / `.restoreState` |
+| `translateBy`, `scaleBy`, `rotate(by:)` | `.translate(x:y:)`, `.scale(x:y:)`, `.rotate(radians:)` |
+| a path filled | `.fill(path, color:)` |
+| a path stroked | `.stroke(path, style: PDFStrokeStyle(color:width:lineCap:))` |
+| `drawPath(using: .fillStroke)` | `.fillAndStroke(path, fill:stroke:)` |
+| a text | `.text(PDFText, frame:)`, or a `PDFTextBox` |
+
+Paths are `PDFPath`: moves, lines, curves, rectangles, rounded rectangles and ellipses.
+A shape from a vector file comes from its SVG path data:
+`PDFPath(svgPathData: "M20.4,0C9.1,0…Z")`. The arcs (`A`) aren't supported.
 
 ```swift
 // Before
-renderer.headerStyle = .allPages(height: 30) { [unowned renderer] page, pageCount, frame in
-    let title = renderer.runningHeader(onPage: page) ?? "My document"
-    ...
+PDFDrawableElement(relativeFrame: frame) { context, offset in
+    context.setFillColor(UIColor.black.cgColor)
+    context.addPath(UIBezierPath(ovalIn: frame.offsetBy(vector: offset)).cgPath)
+    context.fillPath()
 }
 
 // After
-renderer.headerStyle = .allPages(height: 30) { page, frame in
-    let title = page.runningHeader ?? "My document"
-    ...
+PDFDrawableElement(relativeFrame: frame, commands: [
+    .fill(.ellipse(in: frame), color: .black),
+])
+```
+
+An element whose drawing depends on its page gets the `DrawingInfo` alone:
+
+```swift
+// Before
+PDFDrawableElement(relativeFrame: frame) { context, offset, info in … }
+
+// After
+PDFDrawableElement(relativeFrame: frame) { info in
+    info.isLastBlockOnPage ? shortBarCommands : barCommands
 }
 ```
 
-`PDFSection.runningHeader` itself is unchanged, and so is the rule picking a page's
-running header.
+The commands save and restore nothing but the transform: each one sets its own colors
+and line width.
 
-### 3. `PDFTextBox` lost its `renderer:` and `strikethrough:` parameters
+### 4. Drawing methods return commands
 
-Remove the `renderer:` argument. It was never used.
+| 1.x | 2.0 |
+| --- | --- |
+| `PDFBlock.draw(at:in:info:)` | `PDFBlock.commands(at:info:)` |
+| `PDFTextBox.draw(at:in:)` | `PDFTextBox.commands(at:)` |
+| `PDFTextBox.attributedString` | `PDFTextBox.text`, a `PDFText` |
+
+To draw commands in a `CGContext` yourself, use `CoreGraphicsPDFEngine.play(_:in:)`.
+
+### 5. Text boxes measure with an engine
+
+`PDFTextBox` measures its text with a `PDFTextMeasuring`. On iOS, the
+`attributedString:` initializer still compiles: it measures with a Core Graphics engine
+by default. Pass the renderer's engine to keep the measurement and the drawing together:
 
 ```swift
-// Before
-PDFTextBox(attributedString: string, maxWidth: maxWidth, renderer: renderer)
-
-// After
-PDFTextBox(attributedString: string, maxWidth: maxWidth)
+func renderBlocks(maxWidth: CGFloat, renderer: PDFRenderer) throws -> [PDFBlock] {
+    let title = PDFTextBox(attributedString: string, maxWidth: maxWidth, measurer: renderer.engine)
+    …
+}
 ```
 
-Strikethrough moved to the convenience `AttributedString` initializer, next to underline:
+The portable initializer takes a `PDFText`:
 
 ```swift
-// Before
-PDFTextBox(attributedString: .init(string: "Old price", font: font), strikethrough: true, renderer: renderer)
-
-// After
-PDFTextBox(attributedString: .init(string: "Old price", font: font, strikethrough: true))
+let text = PDFText("Camera", font: .named("Satoshi-Bold", size: 8))
+    + PDFText(" · 2 lenses", font: .named("Satoshi-Medium", size: 8), color: .gray)
+let title = PDFTextBox(text: text, maxWidth: maxWidth, measurer: renderer.engine)
 ```
 
-For an `AttributedString` built another way, set the strikethrough on the string
-yourself, for instance through `NSAttributedString.Key.strikethroughStyle`.
+### 6. The renderer has an engine
+
+On iOS, `PDFRenderer(layout:)` still renders with the Core Graphics engine. Elsewhere,
+and to choose the engine, use `PDFRenderer(layout:engine:)`. `PDFRenderer` is no longer
+open to `required init` overrides; it was already `final`.
+
+`renderer.layOut()` returns the laid out document without drawing it: its pages and
+their commands, to test a layout or to hand to another engine.
+
+### 7. `CGVector` helpers stay on Apple platforms
+
+`CGRect.offsetBy(vector:)` and `CGPoint.add(vector:)` / `adding(vector:)` come with
+`PapyrusKit`, not `PapyrusKitCore`: Foundation has no `CGVector` on Linux.
 
 ## Behavior changes
 
 These compile unchanged. Render your documents before and after, and compare them.
 
-- **Columns are wider.** Each column used to lose the whole spacing, which left an extra
-  margin on the right. Columns now share the content width minus the spacing between
-  them, and the last one ends at the right margin. Layouts tuned to the old, narrower
-  width will reflow.
-- **Sections after a multi-column section move.** The next section used to start below
-  the last column, at that column's left edge. It could then overlap a taller first
-  column. It now starts at the left margin, below the tallest column.
-- **No more blank pages.** A block taller than the page used to produce an empty page
-  before it. It now goes at the top of a page and overflows it. A `.newPage` section
-  after an empty section no longer opens an empty page either. Drop any workaround that
-  removed these pages.
-- **A last-page footer no longer shrinks every page.** Only the last page leaves room for
-  a `.lastPage` footer. Earlier pages hold more content, so page breaks and page counts
-  can change. If the last page's content would run under the footer, that content moves
-  to a new page.
-- **Metadata fields are no longer swapped.** `authorName` now goes to the PDF's Author
-  field, and `website` to its Creator field. If you swapped the values to compensate,
-  swap them back.
-- **Drawing settings no longer leak between elements.** Each element draws between a
-  save and a restore of the graphics state. A custom element that relied on a color,
-  line width, or transform left by a previous element now starts from the defaults,
-  black fill and stroke included. Set what it needs explicitly.
-- **Header and footer elements get their real page.** An element using
-  `PDFDrawableElement.DrawingInfo` inside a header or footer used to always see page 0
-  of 1. It now sees its page and the page count. Both `isFirstBlockOnPage` and
-  `isLastBlockOnPage` are `true` there.
-- **Long watermarks wrap at the content diagonal.** The wrapping width used to be a fixed
-  1000 points. Short watermarks look the same.
-- **Fixed-height boxes report their last glyph where it is drawn.**
-  `PDFTextBox.lastGlyphBottomRightPosition(whenDrawingAt:)` now includes the vertical
-  centering of a box with a `fixedHeight`. Anything positioned after such a box moves
-  down to match the drawn text.
+- **Text boxes keep fonts, colors, underlines and strikethroughs only.** Other attributes
+  of an `AttributedString` (kerning, baseline offset, links, attachments, a paragraph
+  style of its own) are dropped. The box's alignment and line height apply, as before.
+- **Runs without a font are in the 12-point system font** rather than TextKit's default
+  Helvetica.
+- **Colors are resolved in the light appearance.** A dynamic color like `.label` draws
+  as it does in light mode, whatever the appearance of the code rendering the PDF.
+- **`PDFVectorImage` becomes an image command.** Only the Core Graphics engine draws it.
+  Another platform's engine skips it.
 
-Text measurement doesn't change. Removing the internal -5 point offset of `PDFTextBox`
-gives the same sizes and glyph positions as before.
+The layout itself doesn't change: the same blocks land on the same pages, in the same
+places, and the Core Graphics engine measures and draws the texts as before.
 
 ## Platforms
 
-PapyrusKit supports iOS and iPadOS 17 and later. macOS and Mac Catalyst were never
-built nor tested, and are no longer advertised. Nothing changes for iOS projects.
+| Product | Platforms |
+| --- | --- |
+| `PapyrusKitCore` | iOS 17+, macOS 15+, Linux, Android: Foundation only |
+| `PapyrusKit` | iOS and iPadOS 17+ |
+
+The package now requires Swift 6.2 (it was 6.3).
+
+## Testing a layout
+
+`PDFFixedPitchTextMeasurer` gives every character the same width: layouts measured with
+it are predictable anywhere, Linux included. With an engine that draws nothing, a test
+checks the laid out document's commands:
+
+```swift
+struct TestEngine: PDFRenderingEngine {
+    let measurer = PDFFixedPitchTextMeasurer()
+    func measure(_ text: PDFText, width: CGFloat?) -> PDFTextMetrics { measurer.measure(text, width: width) }
+    func render(_ document: PDFLaidOutDocument) throws -> Data { Data() }
+}
+
+let renderer = PDFRenderer(layout: .default, engine: TestEngine())
+renderer.sections = [PDFSection(template: InvoiceTemplate(invoice: invoice))]
+let document = try renderer.layOut()
+#expect(document.pages.count == 2)
+```
 
 ## Checklist
 
-1. Point the package dependency at `from: "1.0.1"`.
-2. Update every `headerStyle` and `footerStyle` closure to `{ page, frame in ... }`.
-3. Replace `renderer.runningHeader(onPage: page)` with `page.runningHeader`.
-4. Remove the `renderer:` arguments of `PDFTextBox`, and move `strikethrough:` to the
-   `AttributedString` initializer.
-5. Render your documents and compare them with the previous version, using the list of
+1. Point the package dependency at `from: "2.0.0"`.
+2. Replace the `UIColor` values given to PapyrusKit with `PDFColor`, and the
+   `UIEdgeInsets` and `NSTextAlignment` ones with `PDFEdgeInsets` and `PDFTextAlignment`.
+3. Rewrite the custom elements' Core Graphics closures as drawing commands.
+4. Replace `draw(at:in:)` calls with `commands(at:)`.
+5. Optionally, pass `measurer: renderer.engine` to the text boxes.
+6. Render your documents and compare them with the previous version, using the list of
    behavior changes above.
 
 These searches find most of the places to update:
 
 ```sh
-grep -rn "headerStyle\|footerStyle" --include=*.swift .
-grep -rn "runningHeader(onPage" --include=*.swift .
-grep -rn "renderer: renderer\|renderer: self\|strikethrough:" --include=*.swift .
+grep -rn "UIColor\|UIEdgeInsets\|NSTextAlignment" --include=*.swift .
+grep -rn "PDFDrawableElement(relativeFrame" --include=*.swift .
+grep -rn "\.draw(at:" --include=*.swift .
 ```

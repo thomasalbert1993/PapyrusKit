@@ -1,7 +1,4 @@
-#if canImport(PDFKit)
-
 import Foundation
-import PDFKit
 
 /// A block containing some `PDFDrawableElement` instances.
 ///
@@ -13,24 +10,24 @@ import PDFKit
 /// Blocks are always drawn one above the other, you can not draw two blocks side by side (in a same section).
 ///
 public struct PDFBlock {
-    
+
     /// The block contents.
     public var elements: [PDFDrawableElement]
-    
+
     /// The block own margins.
-    public var margins: UIEdgeInsets
-    
+    public var margins: PDFEdgeInsets
+
     /// Indicates whether the top margin should be cleared when the block is drawn
     /// at the top of a column/section.
     public var clearsTopMarginWhenIsTopBlock: Bool
-    
+
     /// Indicates whether the block should be drawn on a new column/page
     /// if it's the last one fitting space.
     public var prefersNotBeingLastBlock: Bool
-    
+
     public init(
         elements: [PDFDrawableElement],
-        margins: UIEdgeInsets = .zero,
+        margins: PDFEdgeInsets = .zero,
         clearsTopMarginWhenIsTopBlock: Bool = false,
         prefersNotBeingLastBlock: Bool = false
     ) {
@@ -39,7 +36,7 @@ public struct PDFBlock {
         self.clearsTopMarginWhenIsTopBlock = clearsTopMarginWhenIsTopBlock
         self.prefersNotBeingLastBlock = prefersNotBeingLastBlock
     }
-    
+
     /// The block rendering size (in dots), including margins.
     public var size: CGSize {
         var size = CGSize()
@@ -52,21 +49,21 @@ public struct PDFBlock {
             height: size.height + margins.top + margins.bottom
         )
     }
-    
-    /// Drawing the block at a given position.
+
+    /// The commands drawing the block at a given position.
+    ///
+    /// Each element's commands are moved to the block's position, between a save and a
+    /// restore of the graphics state.
     ///
     /// - Parameter origin: The absolute origin.
-    /// - Parameter context: The `CGContext` to draw into.
     /// - Parameter info: Where the block is being drawn (page, position on the page),
     ///   handed to its elements.
-    public func draw(at origin: CGPoint, in context: CGContext, info: PDFDrawableElement.DrawingInfo = .standalone) {
-        for element in elements {
-            var elementOrigin = element.relativeFrame.origin
-            elementOrigin.x += origin.x + margins.left
-            elementOrigin.y += origin.y + margins.top
-            element.draw(at: elementOrigin, in: context, info: info)
+    ///
+    /// - Returns: The commands, in page coordinates.
+    public func commands(at origin: CGPoint, info: PDFDrawableElement.DrawingInfo = .standalone) -> [PDFDrawingCommand] {
+        let contentOrigin = CGPoint(x: origin.x + margins.left, y: origin.y + margins.top)
+        return elements.flatMap { element in
+            element.commands(movedTo: contentOrigin, info: info)
         }
     }
 }
-
-#endif

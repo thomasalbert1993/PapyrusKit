@@ -1,7 +1,6 @@
 import Foundation
 import Testing
-import UIKit
-@testable import PapyrusKit
+@testable import PapyrusKitCore
 
 struct DrawingInfoTests {
 
@@ -19,8 +18,9 @@ struct DrawingInfoTests {
         func renderBlocks(maxWidth: CGFloat, renderer: PDFRenderer) throws -> [PDFBlock] {
             (0..<count).map { _ in
                 PDFBlock(elements: [
-                    PDFDrawableElement(relativeFrame: CGRect(x: 0, y: 0, width: maxWidth, height: height)) { _, _, info in
+                    PDFDrawableElement(relativeFrame: CGRect(x: 0, y: 0, width: maxWidth, height: height)) { info in
                         recorder.infos.append(info)
+                        return []
                     }
                 ])
             }
@@ -30,10 +30,10 @@ struct DrawingInfoTests {
     @Test("Elements learn their page and whether their block opens or closes it") func elementsLearnTheirPlace() throws {
         let layout = PDFLayout.default
         let recorder = Recorder()
-        let renderer = PDFRenderer(layout: layout)
+        let renderer = PDFRenderer(testLayout: layout)
         // Two blocks fill a page, the third goes to the next.
         renderer.sections = [PDFSection(template: RecordingTemplate(count: 3, height: layout.contentFrame.height / 2 - 1, recorder: recorder))]
-        _ = try renderer.render()
+        _ = try renderer.layOut()
 
         #expect(recorder.infos.map(\.page) == [0, 0, 1])
         #expect(recorder.infos.map(\.pageCount) == [2, 2, 2])
@@ -41,25 +41,30 @@ struct DrawingInfoTests {
         #expect(recorder.infos.map(\.isLastBlockOnPage) == [false, true, true])
     }
 
-    @Test("The two-argument renderer still works") func legacyRenderer() throws {
-        let recorder = Recorder()
-        let element = PDFDrawableElement(relativeFrame: CGRect(x: 0, y: 0, width: 10, height: 10)) { _, _ in recorder.infos.append(.standalone) }
-        element.draw(at: .zero, in: try #require(CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)))
-        #expect(recorder.infos.count == 1)
+    @Test("An element's commands can depend on where it lands") func commandsDependOnPlace() throws {
+        let element = PDFDrawableElement(relativeFrame: CGRect(x: 0, y: 0, width: 10, height: 10)) { info in
+            info.isLastBlockOnPage ? [.rotate(radians: 1)] : []
+        }
+        let block = PDFBlock(elements: [element])
+        let last = PDFDrawableElement.DrawingInfo(page: 0, pageCount: 1, isFirstBlockOnPage: false, isLastBlockOnPage: true)
+        let notLast = PDFDrawableElement.DrawingInfo(page: 0, pageCount: 1, isFirstBlockOnPage: true, isLastBlockOnPage: false)
+
+        #expect(block.commands(at: .zero, info: last).contains(.rotate(radians: 1)))
+        #expect(!block.commands(at: .zero, info: notLast).contains(.rotate(radians: 1)))
     }
 
     @Test("Header and footer elements learn their page") func headerAndFooterLearnTheirPage() throws {
         let layout = PDFLayout.default
         let headers = Recorder(), footers = Recorder()
-        let renderer = PDFRenderer(layout: layout)
+        let renderer = PDFRenderer(testLayout: layout)
         renderer.headerStyle = .allPages(height: 20) { _, frame in
-            PDFBlock(elements: [PDFDrawableElement(relativeFrame: CGRect(origin: .zero, size: frame.size)) { _, _, info in headers.infos.append(info) }])
+            PDFBlock(elements: [PDFDrawableElement(relativeFrame: CGRect(origin: .zero, size: frame.size)) { info in headers.infos.append(info); return [] }])
         }
         renderer.footerStyle = .lastPage(height: 20) { _, frame in
-            PDFBlock(elements: [PDFDrawableElement(relativeFrame: CGRect(origin: .zero, size: frame.size)) { _, _, info in footers.infos.append(info) }])
+            PDFBlock(elements: [PDFDrawableElement(relativeFrame: CGRect(origin: .zero, size: frame.size)) { info in footers.infos.append(info); return [] }])
         }
         renderer.sections = [PDFSection(template: RecordingTemplate(count: 2, height: layout.contentFrame.height - 60, recorder: Recorder()))]
-        _ = try renderer.render()
+        _ = try renderer.layOut()
 
         #expect(headers.infos.map(\.page) == [0, 1])
         #expect(headers.infos.map(\.pageCount) == [2, 2])

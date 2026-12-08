@@ -1,3 +1,5 @@
+#if canImport(UIKit)
+
 import Foundation
 import PDFKit
 import Testing
@@ -91,3 +93,5 @@ struct PDFTextBoxTests {
         return CGFloat(first) / scale...CGFloat(last) / scale
     }
 }
+
+#endif

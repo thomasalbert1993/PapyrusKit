@@ -1,17 +1,17 @@
-#if canImport(PDFKit)
-
 import Foundation
-import PDFKit
 
-/// The main engine responsible for rendering a PDF document from a collection of `PDFSection` instances.
+/// The layout engine of a PDF document, from a collection of `PDFSection` instances.
 ///
-/// `PDFRenderer` handles the full rendering pipeline: pagination, multi-column layout,
-/// headers, footers, and watermarks. It converts sections and their nested blocks into
-/// a laid-out, multi-page `Data` output using `UIGraphicsPDFRenderer`.
+/// `PDFRenderer` handles the full pipeline: pagination, multi-column layout, headers,
+/// footers, and watermarks. It lays out sections and their nested blocks into pages of
+/// drawing commands (`layOut()`), which its platform engine draws (`render()`).
 ///
 /// The layout hierarchy is: `PDFSection` > `PDFBlock` > `PDFDrawableElement`.
 /// The renderer lays out sections sequentially, dispatching their blocks across pages
 /// and columns according to the provided `PDFLayout`.
+///
+/// The layout needs Foundation only. The engine measures the texts and draws the pages:
+/// `PapyrusKit`'s `CoreGraphicsPDFEngine` on iOS, a platform's own elsewhere.
 ///
 /// Rendering keeps no state between two renders. A renderer isn't `Sendable`, since its
 /// templates and closures can hold anything: to render in the background, build it in
@@ -40,6 +40,12 @@ public final class PDFRenderer {
     /// The document layout details.
     public let layout: PDFLayout
 
+    /// The engine measuring the texts and drawing the pages.
+    ///
+    /// Templates and header or footer closures measure their texts with it:
+    /// `PDFTextBox(…, measurer: renderer.engine)`.
+    public let engine: any PDFRenderingEngine
+
     /// The PDF sections.
     public var sections = [PDFSection]()
 
@@ -49,7 +55,7 @@ public final class PDFRenderer {
     //-------------------------
 
     /// The page a header or footer is drawn on.
-    public struct PageInfo: Sendable {
+    public struct PageInfo: Hashable, Sendable {
         /// The page index, from 0.
         public let page: Int
         /// The number of pages.
@@ -103,10 +109,10 @@ public final class PDFRenderer {
     public var watermark: String?
 
     /// The watermark color
-    public var watermarkColor = UIColor.red.withAlphaComponent(0.2)
+    public var watermarkColor = PDFColor.red.withAlpha(0.2)
 
     /// The watermark font.
-    public var watermarkFont = UIFont.systemFont(ofSize: 52, weight: .bold)
+    public var watermarkFont = PDFFont.system(size: 52, weight: .bold)
 
 
     //--------------------
@@ -116,8 +122,10 @@ public final class PDFRenderer {
     /// The default initializer.
     ///
     /// - Parameter layout: The document layout.
-    public required init(layout: PDFLayout) {
+    /// - Parameter engine: The engine measuring the texts and drawing the pages.
+    public init(layout: PDFLayout, engine: any PDFRenderingEngine) {
         self.layout = layout
+        self.engine = engine
     }
 
 
@@ -125,87 +133,87 @@ public final class PDFRenderer {
     // MARK: Rendering Documents
     //---------------------------
 
-    /// Rendering the PDF document.
+    /// Rendering the PDF document: lays it out, then has the engine draw it.
     ///
     /// - Returns: The rendered PDF data.
     public func render() throws -> Data {
+        try engine.render(layOut())
+    }
 
-        let rendererFormat = UIGraphicsPDFRendererFormat()
-        rendererFormat.documentInfo = [
-            kCGPDFContextAuthor: authorName ?? "",
-            kCGPDFContextCreator: website ?? "",
-        ] as [String:Any]
-
-        let renderer = UIGraphicsPDFRenderer(
-            bounds: layout.bounds,
-            format: rendererFormat
-        )
+    /// Lays out the document: its pages and their drawing commands, ready for the engine.
+    ///
+    /// - Returns: The laid out document.
+    public func layOut() throws -> PDFLaidOutDocument {
 
         let pagedBlocks = try paginate()
+        let pageCount = pagedBlocks.count
 
-        return renderer.pdfData { context in
+        let pages = pagedBlocks.enumerated().map { page, blocks in
 
-            let pageCount = pagedBlocks.count
-            for (page, blocks) in pagedBlocks.enumerated() {
+            var commands = [PDFDrawingCommand]()
 
-                context.beginPage()
+            let pageInfo = PageInfo(page: page, pageCount: pageCount, runningHeader: blocks.first?.runningHeader)
+            // A header or footer block is the only one of its area.
+            let areaInfo = PDFDrawableElement.DrawingInfo(page: page, pageCount: pageCount, isFirstBlockOnPage: true, isLastBlockOnPage: true)
 
-                let pageInfo = PageInfo(page: page, pageCount: pageCount, runningHeader: blocks.first?.runningHeader)
-                // A header or footer block is the only one of its area.
-                let areaInfo = PDFDrawableElement.DrawingInfo(page: page, pageCount: pageCount, isFirstBlockOnPage: true, isLastBlockOnPage: true)
+            // 1) Watermark
 
-                // 1) Draw watermark
-
-                if let watermark {
-                    drawWatermark(watermark, in: context.cgContext)
-                }
-
-                // 2) Draw header
-
-                switch headerStyle {
-                    case .none:
-                        break
-                    case .firstPage(let height, let renderer):
-                        if page == 0 {
-                            let headerFrame = layout.contentFrame.topRect(height: height)
-                            renderer(pageInfo, headerFrame).draw(at: headerFrame.origin, in: context.cgContext, info: areaInfo)
-                        }
-                    case .allPages(let height, let renderer):
-                        let headerFrame = layout.contentFrame.topRect(height: height)
-                        renderer(pageInfo, headerFrame).draw(at: headerFrame.origin, in: context.cgContext, info: areaInfo)
-                }
-
-                // 3) Draw blocks
-
-                for (index, positionedBlock) in blocks.enumerated() {
-                    positionedBlock.block.draw(
-                        at: positionedBlock.origin,
-                        in: context.cgContext,
-                        info: .init(
-                            page: page,
-                            pageCount: pageCount,
-                            isFirstBlockOnPage: index == 0,
-                            isLastBlockOnPage: index == blocks.count - 1
-                        )
-                    )
-                }
-
-                // 4) Draw footer
-
-                switch footerStyle {
-                    case .none:
-                        break
-                    case .lastPage(let height, let renderer):
-                        if page == pageCount - 1 {
-                            let footerFrame = layout.contentFrame.bottomRect(height: height)
-                            renderer(pageInfo, footerFrame).draw(at: footerFrame.origin, in: context.cgContext, info: areaInfo)
-                        }
-                    case .allPages(let height, let renderer):
-                        let footerFrame = layout.contentFrame.bottomRect(height: height)
-                        renderer(pageInfo, footerFrame).draw(at: footerFrame.origin, in: context.cgContext, info: areaInfo)
-                }
+            if let watermark {
+                commands += watermarkCommands(watermark)
             }
+
+            // 2) Header
+
+            switch headerStyle {
+                case .none:
+                    break
+                case .firstPage(let height, let renderer):
+                    if page == 0 {
+                        let headerFrame = layout.contentFrame.topRect(height: height)
+                        commands += renderer(pageInfo, headerFrame).commands(at: headerFrame.origin, info: areaInfo)
+                    }
+                case .allPages(let height, let renderer):
+                    let headerFrame = layout.contentFrame.topRect(height: height)
+                    commands += renderer(pageInfo, headerFrame).commands(at: headerFrame.origin, info: areaInfo)
+            }
+
+            // 3) Blocks
+
+            for (index, positionedBlock) in blocks.enumerated() {
+                commands += positionedBlock.block.commands(
+                    at: positionedBlock.origin,
+                    info: .init(
+                        page: page,
+                        pageCount: pageCount,
+                        isFirstBlockOnPage: index == 0,
+                        isLastBlockOnPage: index == blocks.count - 1
+                    )
+                )
+            }
+
+            // 4) Footer
+
+            switch footerStyle {
+                case .none:
+                    break
+                case .lastPage(let height, let renderer):
+                    if page == pageCount - 1 {
+                        let footerFrame = layout.contentFrame.bottomRect(height: height)
+                        commands += renderer(pageInfo, footerFrame).commands(at: footerFrame.origin, info: areaInfo)
+                    }
+                case .allPages(let height, let renderer):
+                    let footerFrame = layout.contentFrame.bottomRect(height: height)
+                    commands += renderer(pageInfo, footerFrame).commands(at: footerFrame.origin, info: areaInfo)
+            }
+
+            return PDFLaidOutDocument.Page(commands: commands)
         }
+
+        return PDFLaidOutDocument(
+            pageSize: layout.bounds.size,
+            metadata: .init(author: authorName, creator: website),
+            pages: pages
+        )
     }
 
 
@@ -220,35 +228,36 @@ public final class PDFRenderer {
         let runningHeader: String?
     }
 
-    /// Draws the watermark diagonally, centered on the content frame.
-    private func drawWatermark(_ watermark: String, in context: CGContext) {
+    /// The commands drawing the watermark diagonally, centered on the content frame.
+    private func watermarkCommands(_ watermark: String) -> [PDFDrawingCommand] {
 
         let contentFrame = layout.contentFrame
         let watermarkTextBox = PDFTextBox(
-            attributedString: .init(string: watermark, font: watermarkFont, color: watermarkColor),
+            text: .init(watermark, font: watermarkFont, color: watermarkColor),
             // The diagonal is the longest line fitting the content frame once rotated.
             maxWidth: hypot(contentFrame.width, contentFrame.height),
             alignment: .center,
             borderColor: watermarkColor,
             borderThickness: 3,
             cornerRadius: 20,
-            padding: .init(width: 15, height: 2)
+            padding: .init(width: 15, height: 2),
+            measurer: engine
         )
 
-        context.saveGState()
         let centerPoint = contentFrame.center
-        context.translateBy(x: centerPoint.x, y: centerPoint.y)
-        context.rotate(by: -.pi/4)
-        context.translateBy(x: -centerPoint.x, y: -centerPoint.y)
-
         let textOrigin = CGPoint(
             x: centerPoint.x - watermarkTextBox.outputSize.width / 2,
             y: centerPoint.y - watermarkTextBox.outputSize.height / 2
         )
 
-        watermarkTextBox.draw(at: textOrigin, in: context)
-
-        context.restoreGState()
+        return [
+            .saveState,
+            .translate(x: centerPoint.x, y: centerPoint.y),
+            .rotate(radians: -.pi / 4),
+            .translate(x: -centerPoint.x, y: -centerPoint.y),
+        ]
+        + watermarkTextBox.commands(at: textOrigin)
+        + [.restoreState]
     }
 
     /// The width of each column of a section.
@@ -430,5 +439,3 @@ extension CGFloat {
         centimeters / 2.54 * CGFloat(dpi)
     }
 }
-
-#endif

@@ -1,8 +1,8 @@
-#if canImport(PDFKit) && canImport(SwiftUI)
+#if canImport(UIKit) && canImport(SwiftUI)
 
 import Foundation
-import PDFKit
 import SwiftUI
+import UIKit
 
 /// An element for drawing a vector image on a PDF, kept as vector paths.
 ///
@@ -14,6 +14,9 @@ import SwiftUI
 /// A `UIImage` drawn into a PDF context is embedded as a bitmap, symbols and vector assets
 /// included. `PDFVectorImage` draws through SwiftUI's `ImageRenderer` instead, which keeps
 /// them resolution-independent.
+///
+/// The image lands in the layout as a `PDFDrawingCommand.image`, which only
+/// `CoreGraphicsPDFEngine` draws: another platform's engine skips it.
 ///
 /// `ImageRenderer` only runs on the main thread: when the PDF renders on another thread,
 /// the measurement and the drawing synchronously hop to the main one. Don't render on a
@@ -85,15 +88,37 @@ public struct PDFVectorImage: Sendable {
     // MARK: Drawing
     //---------------
 
+    /// The reference the engine draws the image from.
+    public var reference: PDFImageReference {
+        var parameters = [String: String]()
+        let kind: String
+        let name: String
+        switch source {
+            case .symbol(let symbolName, let pointSize, let weight):
+                kind = Self.symbolKind
+                name = symbolName
+                parameters[Self.pointSizeKey] = String(Double(pointSize))
+                parameters[Self.weightKey] = Self.weightNames.first { $0.weight == weight }?.name
+            case .asset(let assetName, let bundle, let size):
+                kind = Self.assetKind
+                name = assetName
+                parameters[Self.bundlePathKey] = bundle?.bundlePath
+                if let size {
+                    parameters[Self.widthKey] = String(Double(size.width))
+                    parameters[Self.heightKey] = String(Double(size.height))
+                }
+        }
+        return .init(kind: kind, name: name, parameters: parameters, color: color.map(PDFColor.init))
+    }
+
     /// Makes a drawable element for the image.
     ///
     /// - Parameter origin: The image origin (relative to block).
     ///
     /// - Returns: The generated `PDFDrawableElement`.
     public func makeDrawableElement(at origin: CGPoint) -> PDFDrawableElement {
-        .init(relativeFrame: .init(origin: origin, size: outputSize)) { context, offset in
-            draw(at: origin.adding(vector: offset), in: context)
-        }
+        let frame = CGRect(origin: origin, size: outputSize)
+        return .init(relativeFrame: frame, commands: [.image(reference, frame: frame)])
     }
 
     /// Draws the image at a given point.
@@ -101,25 +126,77 @@ public struct PDFVectorImage: Sendable {
     /// - Parameter point: The image origin.
     /// - Parameter context: The `CGContext` to draw into.
     public func draw(at point: CGPoint, in context: CGContext) {
-        let (source, color, outputSize) = (source, color, outputSize)
-        nonisolated(unsafe) let context = context
-        Self.onMainThread {
-            Self.renderer(for: source, color: color).render { _, draw in
-                // The renderer draws in a bottom-left origin space: flip the UIKit context
-                // around the image frame.
-                context.saveGState()
-                context.translateBy(x: point.x, y: point.y + outputSize.height)
-                context.scaleBy(x: 1, y: -1)
-                draw(context)
-                context.restoreGState()
-            }
-        }
+        Self.draw(source: source, color: color, in: CGRect(origin: point, size: outputSize), context: context)
+    }
+
+    /// Draws an image from its reference, nothing when it names no vector image.
+    ///
+    /// - Parameter reference: The reference.
+    /// - Parameter frame: The image frame.
+    /// - Parameter context: The `CGContext` to draw into.
+    static func draw(_ reference: PDFImageReference, in frame: CGRect, context: CGContext) {
+        guard let source = source(of: reference) else { return }
+        draw(source: source, color: reference.color?.uiColor, in: frame, context: context)
     }
 
 
     //---------------
     // MARK: Private
     //---------------
+
+    private static let symbolKind = "symbol"
+    private static let assetKind = "asset"
+    private static let pointSizeKey = "pointSize"
+    private static let weightKey = "weight"
+    private static let bundlePathKey = "bundlePath"
+    private static let widthKey = "width"
+    private static let heightKey = "height"
+
+    private static let weightNames: [(weight: Font.Weight, name: String)] = [
+        (.ultraLight, "ultraLight"), (.thin, "thin"), (.light, "light"),
+        (.regular, "regular"), (.medium, "medium"), (.semibold, "semibold"),
+        (.bold, "bold"), (.heavy, "heavy"), (.black, "black"),
+    ]
+
+    /// The source a reference names, `nil` for another kind of image.
+    private static func source(of reference: PDFImageReference) -> Source? {
+        let parameters = reference.parameters
+        switch reference.kind {
+            case symbolKind:
+                guard let pointSize = parameters[pointSizeKey].flatMap(Double.init) else { return nil }
+                let weight = weightNames.first { $0.name == parameters[weightKey] }?.weight ?? .regular
+                return .symbol(reference.name, pointSize: pointSize, weight: weight)
+            case assetKind:
+                let bundle = parameters[bundlePathKey].flatMap(Bundle.init(path:))
+                var size: CGSize?
+                if let width = parameters[widthKey].flatMap(Double.init), let height = parameters[heightKey].flatMap(Double.init) {
+                    size = CGSize(width: width, height: height)
+                }
+                return .asset(reference.name, bundle: bundle, size: size)
+            default:
+                return nil
+        }
+    }
+
+    /// Draws a source scaled to a frame.
+    private static func draw(source: Source, color: UIColor?, in frame: CGRect, context: CGContext) {
+        nonisolated(unsafe) let context = context
+        onMainThread {
+            renderer(for: source, color: color).render { renderedSize, draw in
+                // The renderer draws in a bottom-left origin space: flip the UIKit context
+                // around the image frame, scaled to it.
+                context.saveGState()
+                context.translateBy(x: frame.minX, y: frame.maxY)
+                if renderedSize.width > 0, renderedSize.height > 0 {
+                    context.scaleBy(x: frame.width / renderedSize.width, y: -frame.height / renderedSize.height)
+                } else {
+                    context.scaleBy(x: 1, y: -1)
+                }
+                draw(context)
+                context.restoreGState()
+            }
+        }
+    }
 
     @MainActor
     private static func renderer(for source: Source, color: UIColor?) -> ImageRenderer<AnyView> {

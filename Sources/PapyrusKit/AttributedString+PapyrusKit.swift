@@ -1,7 +1,7 @@
-#if canImport(PDFKit)
+#if canImport(UIKit)
 
 import Foundation
-import PDFKit
+import UIKit
 
 extension AttributedString {
 

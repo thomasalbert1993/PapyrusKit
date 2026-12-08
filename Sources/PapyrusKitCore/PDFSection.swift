@@ -1,7 +1,4 @@
-#if canImport(PDFKit)
-
 import Foundation
-import PDFKit
 
 /// A section containing some `PDFBlock` instances.
 /// This is the highest layout level (`PDFSection` > `PDFBlock` > `PDFDrawableElement`).
@@ -51,5 +48,3 @@ public struct PDFSection {
         self.runningHeader = runningHeader
     }
 }
-
-#endif

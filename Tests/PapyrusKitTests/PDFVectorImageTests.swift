@@ -1,3 +1,5 @@
+#if canImport(UIKit)
+
 import Foundation
 import PDFKit
 import Testing
@@ -132,3 +134,5 @@ struct PDFVectorImageTests {
         return (CGFloat(pixel[0]) / 255, CGFloat(pixel[1]) / 255, CGFloat(pixel[2]) / 255)
     }
 }
+
+#endif

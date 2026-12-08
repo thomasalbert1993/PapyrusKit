@@ -1,7 +1,6 @@
 import Foundation
 import Testing
-import UIKit
-@testable import PapyrusKit
+@testable import PapyrusKitCore
 
 struct RunningHeaderTests {
 
@@ -24,14 +23,14 @@ struct RunningHeaderTests {
 
     /// Renders the sections, returning the running header the header renderer read on each page.
     private func headers(for sections: [PDFSection]) throws -> [String?] {
-        let renderer = PDFRenderer(layout: .default)
+        let renderer = PDFRenderer(testLayout: .default)
         let recorder = Recorder()
         renderer.headerStyle = .allPages(height: 20) { page, _ in
             recorder.headers.append(page.runningHeader)
             return PDFBlock(elements: [])
         }
         renderer.sections = sections
-        _ = try renderer.render()
+        _ = try renderer.layOut()
         return recorder.headers
     }
 

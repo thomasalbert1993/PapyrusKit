@@ -1,7 +1,4 @@
-#if canImport(PDFKit)
-
 import Foundation
-import UIKit
 
 /// The layout settings of a PDF document.
 ///
@@ -47,7 +44,7 @@ public struct PDFLayout: Sendable {
     /// The document orientation.
     public var orientation: Orientation
     /// The document margins.
-    public var margins: UIEdgeInsets
+    public var margins: PDFEdgeInsets
     
     /// The page bounds (in dots).
     public var bounds: CGRect {
@@ -57,7 +54,7 @@ public struct PDFLayout: Sendable {
     public init(
         format: Format,
         orientation: Orientation,
-        margins: UIEdgeInsets
+        margins: PDFEdgeInsets
     ) {
         self.format = format
         self.orientation = orientation
@@ -87,5 +84,3 @@ public struct PDFLayout: Sendable {
         )
     )
 }
-
-#endif
