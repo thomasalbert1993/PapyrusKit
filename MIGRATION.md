@@ -150,8 +150,8 @@ let title = PDFTextBox(text: text, maxWidth: maxWidth, measurer: renderer.engine
 ### 6. The renderer has an engine
 
 On iOS, `PDFRenderer(layout:)` still renders with the Core Graphics engine. Elsewhere,
-and to choose the engine, use `PDFRenderer(layout:engine:)`. `PDFRenderer` is no longer
-open to `required init` overrides; it was already `final`.
+and to choose the engine, use `PDFRenderer(layout:engine:)`. Templates and header or
+footer closures reach it as `renderer.engine`.
 
 `renderer.layOut()` returns the laid out document without drawing it: its pages and
 their commands, to test a layout or to hand to another engine.
