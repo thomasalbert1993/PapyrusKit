@@ -42,29 +42,36 @@ extension PDFColor {
 extension PDFFont {
 
     /// Creates a font from a UIKit one: the system font at its weight, any other by its
-    /// PostScript name.
+    /// PostScript name, italic when its traits are.
     ///
     /// - Parameter font: The font.
     public init(_ font: UIFont) {
+        let isItalic = font.fontDescriptor.symbolicTraits.contains(.traitItalic)
         // The system fonts' names start with a dot and can't be looked up by name.
         if font.fontName.hasPrefix(".") {
             let traits = font.fontDescriptor.object(forKey: .traits) as? [UIFontDescriptor.TraitKey: Any]
             let weight = (traits?[.weight] as? CGFloat).map { Weight(UIFont.Weight($0)) } ?? .regular
-            self = .system(size: font.pointSize, weight: weight)
+            self = .system(size: font.pointSize, weight: weight, italic: isItalic)
         }
         else {
-            self = .named(font.fontName, size: font.pointSize)
+            self = .init(name: .postScript(font.fontName), size: font.pointSize, isItalic: isItalic)
         }
     }
 
-    /// The UIKit font, the system font when the platform doesn't have a named one.
+    /// The UIKit font, the system font when the platform doesn't have a named one; italic
+    /// when the font is and its family has an italic.
     public var uiFont: UIFont {
-        switch name {
+        let font = switch name {
             case .system(let weight):
                 UIFont.systemFont(ofSize: size, weight: weight.uiFontWeight)
             case .postScript(let postScriptName):
                 UIFont(name: postScriptName, size: size) ?? UIFont.systemFont(ofSize: size)
         }
+        var traits = font.fontDescriptor.symbolicTraits
+        guard isItalic, !traits.contains(.traitItalic) else { return font }
+        traits.insert(.traitItalic)
+        guard let descriptor = font.fontDescriptor.withSymbolicTraits(traits) else { return font }
+        return UIFont(descriptor: descriptor, size: size)
     }
 }
 

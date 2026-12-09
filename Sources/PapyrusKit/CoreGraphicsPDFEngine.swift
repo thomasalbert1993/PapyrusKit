@@ -6,12 +6,16 @@ import UIKit
 /// The iOS engine: TextKit measures the texts, Core Graphics draws the pages
 /// (`UIGraphicsPDFRenderer`).
 ///
-/// It keeps no state: measuring and rendering are safe from any thread, a vector image
-/// (`PDFVectorImage`) hopping to the main one.
+/// It keeps no state but the bitmaps of its documents (`PDFBitmapImage`): measuring and
+/// rendering are safe from any thread, a vector image (`PDFVectorImage`) hopping to the
+/// main one.
 ///
 public struct CoreGraphicsPDFEngine: PDFRenderingEngine {
 
     public init() {}
+
+    /// The bitmaps of the documents the engine draws, shared by its copies.
+    let bitmaps = PDFBitmapStore()
 
 
     //-----------------
@@ -75,6 +79,10 @@ public struct CoreGraphicsPDFEngine: PDFRenderingEngine {
             case .rotate(let radians):
                 context.rotate(by: radians)
 
+            case .clip(let path):
+                context.addPath(path.cgPath)
+                context.clip(using: .winding)
+
             case .fill(let path, let color):
                 context.setFillColor(color.uiColor.cgColor)
                 context.addPath(path.cgPath)
@@ -97,6 +105,9 @@ public struct CoreGraphicsPDFEngine: PDFRenderingEngine {
                     forGlyphRange: layout.layoutManager.glyphRange(for: layout.textContainer),
                     at: frame.origin
                 )
+
+            case .image(let reference, let frame) where reference.kind == PDFBitmapImage.kind:
+                bitmaps.draw(reference, in: frame, context: context)
 
             case .image(let reference, let frame):
                 PDFVectorImage.draw(reference, in: frame, context: context)

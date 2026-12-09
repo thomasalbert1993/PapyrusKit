@@ -46,7 +46,7 @@ public struct PDFDrawableElement {
     /// Makes the drawing commands, in the block's coordinates.
     ///
     /// They are played between a save and a restore of the graphics state: the transforms
-    /// they apply don't leak into the next elements.
+    /// and clips they apply don't leak into the next elements.
     ///
     /// - Parameter info: Where the element is being drawn (page, position on the page).
     public let commands: (_ info: DrawingInfo) -> [PDFDrawingCommand]

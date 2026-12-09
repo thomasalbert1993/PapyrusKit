@@ -79,6 +79,65 @@ struct CoreGraphicsPDFEngineTests {
         #expect(pixels.color(x: 10, y: 5) == [255, 0, 0])
     }
 
+    @Test("A clip keeps what follows inside its path") func clip() throws {
+        let pixels = try draw([
+            .clip(.rect(CGRect(x: 0, y: 0, width: 10, height: 10))),
+            .fill(.rect(CGRect(x: 0, y: 0, width: 20, height: 10)), color: .red),
+        ], width: 20, height: 10)
+
+        #expect(pixels.color(x: 5, y: 5) == [255, 0, 0])
+        #expect(pixels.color(x: 15, y: 5) == [0, 0, 0])
+    }
+
+    @Test("An element's clip doesn't leak into the next one") func clipIsolation() throws {
+        let block = PDFBlock(elements: [
+            PDFDrawableElement(relativeFrame: .zero, commands: [.clip(.rect(CGRect(x: 0, y: 0, width: 10, height: 10)))]),
+            .rect(frame: CGRect(x: 0, y: 0, width: 20, height: 10), fillColor: .red),
+        ])
+        let pixels = try draw(block.commands(at: .zero), width: 20, height: 10)
+
+        #expect(pixels.color(x: 15, y: 5) == [255, 0, 0])
+    }
+
+    @Test("A bitmap is drawn scaled to its frame") func bitmap() throws {
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 2, height: 1)).image { context in
+            UIColor.red.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 1, height: 1))
+            UIColor.blue.setFill()
+            context.fill(CGRect(x: 1, y: 0, width: 1, height: 1))
+        }
+        let bitmap = PDFBitmapImage(image, size: CGSize(width: 20, height: 10), engine: engine)
+        let pixels = try draw(bitmap.makeDrawableElement(at: .zero).commands(.standalone), width: 20, height: 10)
+
+        #expect(bitmap.outputSize == CGSize(width: 20, height: 10))
+        #expect(pixels.color(x: 4, y: 5) == [255, 0, 0])
+        #expect(pixels.color(x: 15, y: 5) == [0, 0, 255])
+    }
+
+    @Test("A bitmap kept by another engine draws nothing") func bitmapOfAnotherEngine() throws {
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 1, height: 1)).image { context in
+            UIColor.red.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 1, height: 1))
+        }
+        let bitmap = PDFBitmapImage(image, size: CGSize(width: 10, height: 10), engine: CoreGraphicsPDFEngine())
+        let pixels = try draw(bitmap.makeDrawableElement(at: .zero).commands(.standalone), width: 10, height: 10)
+
+        #expect(pixels.color(x: 5, y: 5) == [0, 0, 0])
+    }
+
+    @Test("A bitmap created with a renderer's engine is drawn by it") func rendererBitmap() throws {
+        let renderer = PDFRenderer(layout: .default)
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 1, height: 1)).image { context in
+            UIColor.red.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 1, height: 1))
+        }
+        let bitmap = PDFBitmapImage(image, size: CGSize(width: 10, height: 10), engine: renderer.engine)
+        let engine = try #require(renderer.engine as? CoreGraphicsPDFEngine)
+        let pixels = try draw(bitmap.makeDrawableElement(at: .zero).commands(.standalone), width: 10, height: 10, engine: engine)
+
+        #expect(pixels.color(x: 5, y: 5) == [255, 0, 0])
+    }
+
     @Test("An element's transform doesn't leak into the next one") func transformIsolation() throws {
         let block = PDFBlock(elements: [
             PDFDrawableElement(relativeFrame: .zero, commands: [.translate(x: 10, y: 0)]),
@@ -103,6 +162,17 @@ struct CoreGraphicsPDFEngineTests {
         #expect(PDFFont(courier) == .named("Courier", size: 9))
         #expect(PDFFont.named("Courier", size: 9).uiFont.fontName == "Courier")
         #expect(PDFFont.named("NoSuchFont", size: 9).uiFont.pointSize == 9)
+    }
+
+    @Test("Italic fonts keep their slant, both ways") func italicFonts() throws {
+        let italic = try #require(UIFont.systemFont(ofSize: 10, weight: .bold).fontDescriptor.withSymbolicTraits([.traitBold, .traitItalic]))
+        #expect(PDFFont(UIFont(descriptor: italic, size: 10)).isItalic)
+        #expect(!PDFFont(UIFont.systemFont(ofSize: 10)).isItalic)
+
+        #expect(PDFFont.system(size: 10, italic: true).uiFont.fontDescriptor.symbolicTraits.contains(.traitItalic))
+        #expect(!PDFFont.system(size: 10).uiFont.fontDescriptor.symbolicTraits.contains(.traitItalic))
+        #expect(PDFFont.named("Courier", size: 9).italic().uiFont.fontName == "Courier-Oblique")
+        #expect(PDFFont.system(size: 10, italic: true).withSize(12).isItalic)
     }
 
     @Test("Colors keep their components") func colors() {
@@ -140,7 +210,8 @@ struct CoreGraphicsPDFEngineTests {
     }
 
     /// Plays commands on a black bitmap, flipped like a PDF page (y going down).
-    private func draw(_ commands: [PDFDrawingCommand], width: Int, height: Int) throws -> Pixels {
+    private func draw(_ commands: [PDFDrawingCommand], width: Int, height: Int, engine: CoreGraphicsPDFEngine? = nil) throws -> Pixels {
+        let engine = engine ?? self.engine
         var bytes = [UInt8](repeating: 0, count: width * height * 4)
         try bytes.withUnsafeMutableBytes { buffer in
             let context = try #require(CGContext(

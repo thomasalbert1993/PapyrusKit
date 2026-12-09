@@ -16,7 +16,8 @@ The layout is portable: it needs Foundation only, and produces pages of drawing 
 - **Headers & footers** — first-page, last-page, or every-page variants with page numbering and running headers.
 - **Watermarks** — diagonal, styleable watermark stamped on every page.
 - **Convenient units** — build layouts in inches or centimeters, with A4 and US Letter formats out of the box.
-- **Vector drawing** — paths, lines, rects, and ellipses; SVG documents on every platform; SF Symbols and SVG assets on iOS, never as bitmaps.
+- **Vector drawing** — paths, lines, rects, and ellipses, clipping; SVG documents on every platform; SF Symbols and SVG assets on iOS, never as bitmaps.
+- **Bitmaps** — photos and pictures rendered beforehand, on iOS.
 - **Portable layout** — `PapyrusKitCore` runs on iOS, macOS, Linux, and Android; plug in your own rendering engine.
 
 ## Requirements
@@ -31,7 +32,7 @@ Add PapyrusKit to your `Package.swift`:
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/thomasalbert1993/PapyrusKit.git", from: "2.1.0")
+    .package(url: "https://github.com/thomasalbert1993/PapyrusKit.git", from: "2.2.0")
 ]
 ```
 
@@ -204,7 +205,7 @@ let title = PDFText("Camera", font: .named("Satoshi-Bold", size: 8))
     + PDFText(" · 2 lenses", font: .named("Satoshi-Medium", size: 8), color: .gray, strikethrough: true)
 ```
 
-`PDFFont` is the system font at a weight (`.system(size:weight:)`) or a font by its PostScript name (`.named(_:size:)`); the engine falls back to the system font when the platform lacks a named one. `PDFColor` holds sRGB components (`PDFColor(red:green:blue:alpha:)`, `PDFColor(white:)`, `PDFColor(hex:)`).
+`PDFFont` is the system font at a weight (`.system(size:weight:italic:)`) or a font by its PostScript name (`.named(_:size:)`), upright or italic (`.italic()`); the engine falls back to the system font when the platform lacks a named one, and to upright when it has no italic for it. `PDFColor` holds sRGB components (`PDFColor(red:green:blue:alpha:)`, `PDFColor(white:)`, `PDFColor(hex:)`).
 
 `PDFTextBox` is the workhorse for text. It measures and lays out a `PDFText`, and exposes styling for the surrounding box:
 
@@ -272,7 +273,7 @@ PDFDrawableElement(relativeFrame: CGRect(x: 0, y: 0, width: 10, height: 10), com
 ])
 ```
 
-The commands cover transforms (`.translate`, `.scale`, `.rotate`, `.saveState`, `.restoreState`), paths (`.fill`, `.stroke`, `.fillAndStroke`), texts (`.text`) and images the engine provides (`.image`). Paths take moves, lines, quadratic and cubic curves, rectangles, rounded rectangles, and ellipses, filled with the nonzero winding rule.
+The commands cover transforms (`.translate`, `.scale`, `.rotate`, `.saveState`, `.restoreState`), clipping (`.clip`), paths (`.fill`, `.stroke`, `.fillAndStroke`), texts (`.text`) and images the engine provides (`.image`). A clip, like a transform, lasts until the element's commands end. Paths take moves, lines, quadratic and cubic curves, rectangles, rounded rectangles, and ellipses, filled with the nonzero winding rule.
 
 A shape from a vector file comes from its SVG path data, then scales to its frame:
 
@@ -334,6 +335,23 @@ if let warning {
 
 The initializer returns `nil` when the source names no symbol or asset. The image lands in the layout as an `.image` command, which only the Core Graphics engine draws. `ImageRenderer` only runs on the main thread: rendering a PDF on another thread hops to the main one for each vector image, so don't render on a background thread the main thread is waiting on.
 
+### Bitmap images (iOS)
+
+`PDFBitmapImage` draws a bitmap — a photo, a picture rendered beforehand. The commands only name their images: the bitmap is kept by the engine drawing the document, the one the image is created with. A clip before it gives it a shape:
+
+```swift
+func renderBlocks(maxWidth: CGFloat, renderer: PDFRenderer) throws -> [PDFBlock] {
+    let frame = CGRect(x: 0, y: 0, width: maxWidth, height: maxWidth * 9 / 16)
+    let photo = PDFBitmapImage(image, size: frame.size, engine: renderer.engine)
+    let rounded = PDFDrawableElement(relativeFrame: frame, commands: [
+        .clip(.roundedRect(frame, cornerRadius: 6)),
+    ] + photo.makeDrawableElement(at: frame.origin).commands(.standalone))
+    return [PDFBlock(elements: [rounded])]
+}
+```
+
+The image lands in the layout as an `.image` command, which only the Core Graphics engine draws, in the bitmap's own colors.
+
 ## Writing an engine
 
 An engine measures texts and draws laid out documents:
@@ -357,6 +375,7 @@ struct CanvasEngine: PDFRenderingEngine {
                 switch command {
                     case .saveState, .restoreState: …
                     case .translate(let x, let y): …
+                    case .clip(let path): … // until the state is restored
                     case .fill(let path, let color): …
                     case .text(let text, let frame): … // lay out in `frame.width`, draw from `frame.origin`
                     case .image: break // skip the images you can't provide

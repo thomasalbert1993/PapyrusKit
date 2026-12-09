@@ -65,12 +65,12 @@ public struct PDFImageReference: Hashable, Sendable {
 /// The layout turns the elements into commands; the engines only play them. The
 /// coordinates are in points, the origin at the top left, y going down.
 ///
-/// The graphics state (the transform) is saved and restored around each element: an
-/// element's commands never affect the next one's.
+/// The graphics state (the transform and the clipping area) is saved and restored around
+/// each element: an element's commands never affect the next one's.
 ///
 public enum PDFDrawingCommand: Equatable, Sendable {
 
-    /// Saves the graphics state (the transform), to restore it later.
+    /// Saves the graphics state (the transform and the clipping area), to restore it later.
     case saveState
     /// Restores the graphics state last saved.
     case restoreState
@@ -81,6 +81,10 @@ public enum PDFDrawingCommand: Equatable, Sendable {
     case scale(x: CGFloat, y: CGFloat)
     /// Rotates the coordinates around the origin, clockwise for a positive angle.
     case rotate(radians: CGFloat)
+
+    /// Intersects the clipping area with a path, filled with the nonzero winding rule: what
+    /// follows only draws inside it, until the state is restored.
+    case clip(PDFPath)
 
     /// Fills a path.
     case fill(PDFPath, color: PDFColor)
